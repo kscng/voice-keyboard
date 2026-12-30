@@ -1,4 +1,4 @@
-import { LANGS, tokenize, textOf, clean, applyCommand, append, replaceRange, removeRange, typed } from './text.js';
+import { LANGS, tokenize, textOf, clean, applyCommand, append, replaceRange, removeRange, typed, choices, takeReading } from './text.js';
 import { audioContext, listen, rest, closeMic, play } from './mic.js';
 
 const $ = id => document.getElementById(id);
@@ -145,7 +145,7 @@ function change(next) { history.push(tokens); tokens = next; sel = null; }
 function fix(next, s, how) {
   const from = textOf(tokens.slice(s.from, s.to + 1));
   const to = textOf(next.slice(s.from, next.length - (tokens.length - 1 - s.to)));
-  current().fixes.push({ how, from, to, sure: sure(tokens.slice(s.from, s.to + 1)) });
+  current().fixes.push({ how, from, to, sure: sure(tokens.slice(s.from, s.to + 1)), offered: s.from === s.to ? choices(tokens, s.from).map(o => o.text) : undefined });
   change(next);
 }
 const choose = (a, b = a) => { sel = { from: Math.min(a, b), to: Math.max(a, b) }; render(); status(); };
@@ -166,6 +166,23 @@ $('typeRow').onsubmit = e => {
   } else if (said.length) change(append(tokens, said, lang));
   render();
 };
+
+// Other things it may have heard, offered while one word is chosen.
+function readings() {
+  const list = sel && sel.from === sel.to && !rec && !working ? choices(tokens, sel.from) : [];
+  $('alts').hidden = !list.length;
+  $('alts').replaceChildren(...list.map(o => {
+    const b = document.createElement('button'), from = sel.from - o.back, s = { from, to: from + o.n - 1 }, i = sel.from;
+    b.textContent = o.text;
+    if (o.n > 1) { // it changes more than the chosen word: say which
+      const small = document.createElement('small');
+      small.textContent = `for “${textOf(tokens.slice(s.from, s.to + 1))}”`;
+      b.append(small);
+    }
+    b.onclick = () => { fix(takeReading(tokens, i, o, lang), s, 'pick'); render(); status(`Changed to “${o.text}”`); };
+    return b;
+  }));
+}
 
 $('hear').onclick = () => {
   const part = tokens.slice(sel.from, sel.to + 1), clip = part[0].clip, same = part.filter(t => t.clip === clip);
@@ -249,7 +266,7 @@ const logText = () => {
   if (!log.length) return 'Nothing yet. Each message you send is added here.';
   const spoken = log.flatMap(e => e.heard), fixes = log.flatMap(e => e.fixes);
   const clear = log.filter(e => !e.fixes.length).length;
-  return `${log.length} messages, ${clear} sent without a fix\n${spoken.length} recordings, ${fixes.length} fixes (${fixes.filter(f => f.how === 'voice').length} by voice)\n\n` + JSON.stringify(log, null, 1);
+  return `${log.length} messages, ${clear} sent without a fix\n${spoken.length} recordings, ${fixes.length} fixes (${fixes.filter(f => f.how === 'voice').length} by voice, ${fixes.filter(f => f.how === 'pick').length} picked)\n\n` + JSON.stringify(log, null, 1);
 };
 $('logBtn').onclick = () => { $('logText').textContent = logText(); $('clean').checked = store.get('clean', true); $('numbers').checked = store.get('numbers', true); $('log').showModal(); };
 $('numbers').onchange = () => { store.set('numbers', $('numbers').checked); render(); };
@@ -260,7 +277,7 @@ $('close').onclick = () => $('log').close();
 
 // ---- drawing ----
 function status(text = '', bad = false) {
-  $('status').textContent = text || (sel ? 'Say only the new words' : tokens.some(t => t.doubt) ? 'Check the marked words' : tokens.length ? 'Tap a word to fix it' : '');
+  $('status').textContent = text || (sel ? $('alts').hidden ? 'Say only the new words' : 'Pick one, or say the right words' : tokens.some(t => t.doubt) ? 'Check the marked words' : tokens.length ? 'Tap a word to fix it' : '');
   $('status').classList.toggle('bad', bad);
 }
 
@@ -305,6 +322,7 @@ function render() {
 
   const idle = !rec && !working;
   $('fix').hidden = !sel || !idle;
+  readings();
   if (!sel && !idle) $('typeRow').hidden = true;
   $('hear').disabled = !sel || !tokens[sel.from]?.clip;
   $('send').disabled = !idle || !tokens.length;

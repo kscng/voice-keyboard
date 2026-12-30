@@ -50,6 +50,9 @@ h1 { font-size: 17px; margin: 0; } header p { margin: 0; font-size: 13px; color:
 #tiles > button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 #tiles > button.live { opacity: .55; }
 #tiles > p { margin: auto; text-align: center; color: var(--keysoft); max-width: 30ch; }
+#alts { display: flex; flex-wrap: wrap; gap: 8px 6px; padding: 2px 2px 10px; }
+#alts button { background: #fff; color: #24152f; font-size: 18px; line-height: 1.2; padding: 4px 14px; max-width: 100%; overflow-wrap: anywhere; box-shadow: 0 3px 0 var(--keyedge); }
+#alts small { display: block; font-size: 12px; color: #705c79; }
 #fix { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: 8px; }
 #fix button, #typeRow button { background: var(--key); font-size: 15px; box-shadow: 0 3px 0 var(--keyedge); }
 #typeRow { display: flex; gap: 6px; padding-bottom: 8px; } #typeRow button { padding: 0 16px; }

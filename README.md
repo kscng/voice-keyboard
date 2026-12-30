@@ -35,4 +35,14 @@ Each word key shows how sure the recognizer is. A dashed key is worth checking; 
 | Korean | 9% | 52% | 27% |
 | Cantonese | 19% | 60% | 44% |
 
-`vendor/` holds TinyASR (Apache-2.0), changed to report these numbers: see `vendor/README.md`.
+## Other readings
+
+Tap one word to see up to four other things it may have heard, and tap one to swap it in. At each unsure spot the recognizer goes back, takes a rival instead, and listens on until it is back on the original text, so a reading fits its sentence and may change a neighbouring word too. On the same sentences:
+
+| | Marked wrong words with the right one offered | Offered first |
+|---|---|---|
+| English | 56% of 68 | 35% |
+| Korean | 59% of 17 | 47% |
+| Cantonese | 73% of 92 | 48% |
+
+`vendor/` holds TinyASR (Apache-2.0), changed to report these numbers and readings: see `vendor/README.md`.

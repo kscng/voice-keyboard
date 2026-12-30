@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tokenize, textOf, clean, applyCommand, replaceRange, removeRange, typed } from '../text.js';
+import { choices, takeReading, tokenize, textOf, clean, applyCommand, replaceRange, removeRange, typed } from '../text.js';
 
 const say = (s, lang = 'en') => typed(s, lang);
 const cleaned = (s, lang) => textOf(clean(say(s, lang), lang ?? 'en'));
@@ -64,6 +64,23 @@ test('a word is as sure as all its pieces together, not its punctuation', () => 
   assert.equal(b.p, 1);
   assert.deepEqual([a.doubt, b.doubt], [2, 0]);
   assert.equal(say('typed')[0].p, undefined);
+});
+test('other readings replace whole words and keep the punctuation', () => {
+  const w = (text, alts) => ({ text, start: 0, end: 1, alts });
+  const t = tokenize([w('Meet', [[4, 2, ' it', 0.5], [6, 3, ' this', 0.4], [6, 9, ' the sinner', 0.3], [6, 3, ' The', 0.9]]), w('at'), w('the'), w('dinner,'), w('ok')], 'en');
+  assert.deepEqual(choices(t, 1).map(o => o.text), ['it']);
+  assert.deepEqual(choices(t, 2).map(o => o.text), ['this']);
+  assert.deepEqual(choices(t, 3).map(o => [o.text, o.n]), [['sinner', 1]]);
+  const next = takeReading(t, 3, choices(t, 3)[0], 'en');
+  assert.equal(textOf(next), 'Meet at the sinner, ok');
+  assert.deepEqual(choices(next, 3), []);
+});
+test('other readings can join, split and swap Cantonese words', () => {
+  const en = tokenize([{ text: 'A', start: 0, end: 1, alts: [[1, 3, 'llot', 0.5]] }, { text: 'lot.', start: 1, end: 2 }], 'en');
+  assert.equal(textOf(takeReading(en, 1, choices(en, 1)[0], 'en')), 'Allot.');
+  const yue = tokenize([{ text: '我哋聽日見。', start: 0, end: 2, alts: [[2, 1, '今', 0.5]] }], 'yue');
+  assert.deepEqual(choices(yue, 1).map(o => o.text), ['今日']);
+  assert.equal(textOf(takeReading(yue, 1, choices(yue, 1)[0], 'yue')), '我哋今日見。');
 });
 test('Cantonese pieces carry their own times', () => {
   const t = tokenize([{ text: '我哋聽日', start: 1, end: 4, toks: [[0, 1, 1, 0.9], [1, 1.2, 1, 0.8], [2, 3, 1, 1], [3, 3.2, 1, 1]] }], 'yue');

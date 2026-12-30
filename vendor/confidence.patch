@@ -1,8 +1,8 @@
 diff --git a/src/ffi.rs b/src/ffi.rs
-index 4d4f8cc..d73b88b 100644
+index 4d4f8cc..09e021d 100644
 --- a/src/ffi.rs
 +++ b/src/ffi.rs
-@@ -143,6 +143,20 @@ fn words(ws: &[Word], o: &mut String) {
+@@ -143,6 +143,35 @@ fn words(ws: &[Word], o: &mut String) {
          push_fixed(o, w.start, 2);
          o.push_str(",\"end\":");
          push_fixed(o, w.end, 2);
@@ -20,20 +20,35 @@ index 4d4f8cc..d73b88b 100644
 +            }
 +            o.push(']');
 +        }
++        if !w.alts.is_empty() {
++            o.push_str(",\"alts\":[");
++            for (k, (at, n, text, p)) in w.alts.iter().enumerate() {
++                o.push_str(if k > 0 { ",[" } else { "[" });
++                push_u64(o, *at as u64);
++                o.push(',');
++                push_u64(o, *n as u64);
++                o.push(',');
++                esc(text, o);
++                o.push(',');
++                push_fixed(o, *p, 3);
++                o.push(']');
++            }
++            o.push(']');
++        }
          o.push_str(if w.join { ",\"join\":true}" } else { "}" });
      }
      o.push(']');
-@@ -609,7 +623,7 @@ mod tests {
+@@ -609,7 +638,7 @@ mod tests {
      #[test]
      fn events_json_formats_floats_and_escapes() {
          let ev = [
 -            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true }]),
-+            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true, toks: Vec::new() }]),
++            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true, toks: Vec::new(), alts: Vec::new() }]),
              Event::Eou { at: 12.344, p: 0.9876 },
          ];
          let got = events_json(&ev);
 diff --git a/src/file.rs b/src/file.rs
-index d761668..4930c30 100644
+index d761668..bf733ac 100644
 --- a/src/file.rs
 +++ b/src/file.rs
 @@ -209,7 +209,7 @@ impl<'m> Transcription<'m> {
@@ -41,36 +56,94 @@ index d761668..4930c30 100644
              self.last_end = e as f64;
          }
 -        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
-+        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { toks: crate::text::tokens(&w), text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
++        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { toks: crate::text::tokens(&w), alts: Vec::new(), text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
      }
  }
  
+@@ -332,13 +332,15 @@ impl Transcription<'_> {
+             let last = !end && self.audio_eof && b >= n; // the audio ends inside the sentence
+             let a = self.open0.saturating_sub(self.ctx).max(self.base_frame);
+             let cg = self.ctx_graph.as_ref();
+-            let (tk, map) = match pre {
+-                Some((map, (enc, te))) => (self.m.asr.search(&enc, te, self.lang, self.beam, false, cg), map),
++            let (enc, map) = match pre {
++                Some((map, enc)) => (Some(enc), map),
+                 None => {
+                     let (x, map) = compress(self.audio_slice(a, b), self.vf_slice(a, b), a as i64);
+-                    (self.m.asr.full(&x, self.lang, self.beam, false, cg), map)
++                    (self.m.asr.encode_audio(&x, self.lang), map)
+                 }
+             };
++            let tk = enc.as_ref().map_or_else(Vec::new, |(enc, te)| self.m.asr.search(enc, *te, self.lang, self.beam, false, cg));
++            let alts = enc.map_or_else(Vec::new, |(enc, te)| self.m.asr.alternatives(&enc, te, self.lang, &tk));
+             let tk: Vec<Token> = if map.is_empty() {
+                 Vec::new()
+             } else {
+@@ -389,7 +391,11 @@ impl Transcription<'_> {
+             if self.ended {
+                 ws[0].w = cap(&ws[0].w);
+             }
+-            let out = self.out(&balance_quotes(ws));
++            let alts = alts_out(&self.m.asr.pieces, &tk, alts, ws[0].t, ws[ws.len() - 1].te);
++            let mut out = self.out(&balance_quotes(ws));
++            if let Some(w) = out.first_mut() {
++                w.alts = alts;
++            }
+             self.open0 = next;
+             self.ctx = ctx;
+             self.eou_tried_to = 0;
+@@ -400,6 +406,22 @@ impl Transcription<'_> {
+     }
+ }
+ 
++/// The alternatives inside the words from `t0` to `t1` (s), as [`Word::alts`].
++fn alts_out(pieces: &[String], tk: &[Token], alts: Vec<crate::model::Alt>, t0: f64, t1: f64) -> Vec<(u32, u32, String, f32)> {
++    let text = |id: u32| if id == crate::text::EOU_TOKEN { "" } else { pieces.get(id as usize).map_or("", |s| s.as_str()) };
++    let letters = |a: &[Token]| a.iter().map(|k| text(k.id).chars().filter(|c| c.is_alphanumeric()).count() as u32).sum::<u32>();
++    let time = |k: &Token| k.frame as f64 * 0.04;
++    let lo = tk.iter().position(|k| time(k) >= t0 - 1e-6).unwrap_or(tk.len());
++    let hi = tk.iter().rposition(|k| time(k) <= t1 + 1e-6).map_or(0, |i| i + 1);
++    alts.into_iter()
++        .filter(|a| a.at >= lo && a.at + a.n <= hi)
++        .map(|a| {
++            let s: String = a.toks.iter().map(|&i| text(i)).collect();
++            (letters(&tk[lo..a.at]), letters(&tk[a.at..a.at + a.n]), s.replace('▁', " "), crate::kernels::exp(a.score))
++        })
++        .collect()
++}
++
+ /// Frame halfway between word j and j + 1.
+ fn cut(ws: &[W], j: usize) -> usize {
+     ((ws[j].te + ws[j + 1].t) / 2.0 / 0.04 + 0.5) as usize
 diff --git a/src/lib.rs b/src/lib.rs
-index 1928d30..24bc644 100644
+index 1928d30..edd8a0e 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -119,6 +119,8 @@ pub struct Word {
+@@ -119,6 +119,11 @@ pub struct Word {
      pub start: f32,
      pub end: f32,
      pub join: bool,
 +    /// Its tokens: (offset in `text` in UTF-16 units, time in s, log-probability, log-probability among text tokens).
 +    pub toks: Vec<(u32, f32, f32, f32)>,
++    /// On the first word of a stretch: other readings of it, likeliest first: (letters and digits before the change,
++    /// how many of them it replaces, by what text, its probability against the best reading).
++    pub alts: Vec<(u32, u32, String, f32)>,
  }
  
  /// What recognition reports, in order.
 diff --git a/src/model.rs b/src/model.rs
-index d9b2588..45c5eca 100644
+index d9b2588..2ed63a3 100644
 --- a/src/model.rs
 +++ b/src/model.rs
-@@ -1130,6 +1130,38 @@ pub struct Token {
+@@ -1130,8 +1130,50 @@ pub struct Token {
      pub id: u32,
      pub frame: u32,
      pub logp: f32,
 +    /// Log-probability of its text among all text tokens. In `logp` it also competes with blank ("nothing yet"), with
 +    /// punctuation and with its own twins (other case, with or without a space, a shorter piece of the same text), none of which make the word unsure.
 +    pub sure: f32,
-+}
-+
+ }
+ 
 +/// What a token says, for [`Token::sure`]: its letters and digits in lower case, without the space before them. Empty
 +/// for blank, punctuation and special tokens.
 +fn sounds(pieces: &[String]) -> Vec<String> {
@@ -98,10 +171,22 @@ index d9b2588..45c5eca 100644
 +        }
 +    }
 +    if all > 0.0 { (same / all).ln().min(0.0) } else { 0.0 }
- }
++}
++
++
++/// Another reading of `n` tokens from token `at` on ([`Model::alternatives`]); `score`: its log-probability against the
++/// best reading of the same stretch.
++#[derive(Clone, Debug)]
++pub struct Alt {
++    pub at: usize,
++    pub n: usize,
++    pub toks: Vec<u32>,
++    pub score: f32,
++}
  
- 
-@@ -1344,6 +1376,7 @@ pub struct Model {
+ struct Joiner {
+     enc: Linear,
+@@ -1344,6 +1386,7 @@ pub struct Model {
      pub left: usize,
      pub chunk: usize,
      pub pieces: Vec<String>,
@@ -109,7 +194,7 @@ index d9b2588..45c5eca 100644
      /// The languages, in the model's order (its lang_embed rows and output blocks).
      pub langs: Vec<LangInfo>,
      /// VAD speech hysteresis thresholds: speech starts above `vad_on` and ends at or below `vad_off` (TZF7: "vad_on" /
-@@ -1784,6 +1817,7 @@ impl Model {
+@@ -1784,6 +1827,7 @@ impl Model {
              pos_dim,
              left,
              chunk,
@@ -117,7 +202,7 @@ index d9b2588..45c5eca 100644
              pieces: core::mem::take(&mut w.pieces),
              langs,
              vad_on,
-@@ -2114,7 +2148,7 @@ impl Model {
+@@ -2114,7 +2158,7 @@ impl Model {
                      break;
                  }
                  let lse = crate::kernels::log_sum_exp(&logit, m);
@@ -126,7 +211,7 @@ index d9b2588..45c5eca 100644
                  self.advance(dec, id);
              }
          }
-@@ -2152,7 +2186,7 @@ impl Model {
+@@ -2152,7 +2196,7 @@ impl Model {
          let ep = self.joiner.enc.apply(enc, t);
          let mut ihc = IhCache::default();
          let (out, ids) = &self.joiner.out[lang];
@@ -135,7 +220,7 @@ index d9b2588..45c5eca 100644
          let mut pend: Vec<u32> = Vec::with_capacity(beam);
          for i in 0..t {
              cand.clear();
-@@ -2174,7 +2208,7 @@ impl Model {
+@@ -2174,7 +2218,7 @@ impl Model {
                      }
                      if cand.len() < beam || score.total_cmp(&cand.last().unwrap().0).is_gt() {
                          let pos = cand.iter().position(|c| score.total_cmp(&c.0).is_gt()).unwrap_or(cand.len());
@@ -144,7 +229,7 @@ index d9b2588..45c5eca 100644
                          if cand.len() > beam {
                              cand.pop();
                          }
-@@ -2183,7 +2217,7 @@ impl Model {
+@@ -2183,7 +2227,7 @@ impl Model {
              }
              let n = cand.len();
              let mut next: Vec<Hyp> = Vec::with_capacity(n);
@@ -153,7 +238,7 @@ index d9b2588..45c5eca 100644
                  let id = ids[k];
                  let mut hy = hyps[hi].clone();
                  hy.logp = score;
-@@ -2191,7 +2225,7 @@ impl Model {
+@@ -2191,7 +2235,7 @@ impl Model {
                      if let Some(cg) = ctx {
                          hy.ctx = cg.step(hy.ctx, id).0;
                      }
@@ -162,16 +247,47 @@ index d9b2588..45c5eca 100644
                      hy.pending = true;
                  }
                  if let Some(o) = next.iter_mut().find(|o| o.toks.len() == hy.toks.len() && o.toks.iter().zip(&hy.toks).all(|(a, b)| a.id == b.id)) {
-@@ -2322,7 +2356,7 @@ impl Model {
+@@ -2217,7 +2261,9 @@ impl Model {
+         lang: usize,
+         beam: usize,
+         ctx: Option<&crate::context::ContextGraph>,
+-    ) -> Vec<Token> {
++        init: Vec<(usize, Hyp)>, // where to start: (frame, hypothesis)
++        frame0: u32,             // the tokens' frame number of frame 0
++    ) -> Vec<Hyp> {
+         let ep = self.joiner.enc.apply(enc, t);
+         let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+@@ -2247,7 +2293,9 @@ impl Model {
+         let mut pend: Vec<u32> = Vec::with_capacity(beam);
+         let mut top: Vec<(f32, usize)> = Vec::with_capacity(beam + 1);
+         let mut cand: Vec<(f32, usize, usize)> = Vec::with_capacity(beam + 1);
+-        buckets[0] = self.start_beam(lang);
++        for (i, h) in init {
++            if i < t { buckets[i].push(h) } else { done.push(h) }
++        }
+         for i in 0..t {
+             let mut cur = core::mem::take(&mut buckets[i]);
+             for _round in 0..=TDT_MAX_SYM {
+@@ -2322,7 +2370,7 @@ impl Model {
                              if let Some(cg) = ctx {
                                  nh.ctx = cg.step(nh.ctx, id).0;
                              }
 -                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
-+                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k], sure: sure(k, ids, &lt, 0.0, &self.sounds) });
++                            nh.toks.push(Token { id, frame: frame0 + i as u32, logp: lt[k], sure: sure(k, ids, &lt, 0.0, &self.sounds) });
                              nh.pending = true;
                          }
                          if d == 0 {
-@@ -2387,7 +2421,7 @@ impl Model {
+@@ -2350,7 +2398,7 @@ impl Model {
+                 h.logp += cg.finalize(h.ctx);
+             }
+         }
+-        Model::best(&done)
++        done
+     }
+ 
+     fn start_beam(&self, lang: usize) -> Vec<Hyp> {
+@@ -2387,7 +2435,7 @@ impl Model {
                  d = argmax(&dl, 0);
                  let m = logit[best];
                  let lse = crate::kernels::log_sum_exp(&logit, m);
@@ -180,8 +296,124 @@ index d9b2588..45c5eca 100644
                  self.advance(dec, id);
                  dec.run = if d == 0 { dec.run + 1 } else { 0 };
                  if dec.run >= TDT_MAX_SYM {
+@@ -2429,7 +2477,8 @@ impl Model {
+         let search = || {
+             if beam > 1 {
+                 if let Some(dur) = &self.dur {
+-                    return self.beam_tdt(dur, enc, te, lang, beam, ctx);
++                    let init = self.start_beam(lang).into_iter().map(|h| (0, h)).collect();
++                    return Model::best(&self.beam_tdt(dur, enc, te, lang, beam, ctx, init, 0));
+                 }
+                 let mut hyps = self.start_beam(lang);
+                 self.beam_rnnt(enc, te, lang, &mut hyps, 0, beam, ctx);
+@@ -2446,6 +2495,105 @@ impl Model {
+         if serial_dec { crate::par::serial(search) } else { search() }
+     }
+ 
++    /// Other readings of the unsure places in `toks`, which `search` found in the same encoder output. At each unsure
++    /// token the search starts again, once freely and once from each rival token, and runs until it is back on `toks`.
++    pub fn alternatives(&self, enc: &[f32], te: usize, lang: usize, toks: &[Token]) -> Vec<Alt> {
++        const RIVALS: usize = 4;
++        let mut found: Vec<Alt> = Vec::new();
++        let d = self.zap.as_ref().map_or_else(|| self.stacks.iter().map(|s| s.dim).max().unwrap_or(0), |z| z.enc_dim);
++        if d == 0 || enc.len() < te * d {
++            return found;
++        }
++        let (out, ids) = &self.joiner.out[lang];
++        let starts = |id: u32| self.pieces.get(id as usize).is_some_and(|p| p.starts_with('▁'));
++        let sound = |id: u32| self.sounds.get(id as usize).map_or("", |s| s.as_str());
++        // Text without spaces (Chinese): each token counts as a word. It also has many more unsure tokens, and a
++        // narrower search there finds nearly as much.
++        let chars = toks.iter().filter(|k| starts(k.id)).count() * 6 < toks.len();
++        let (width, unsure, least) = if chars { (2, -0.05, 10) } else { (4, -0.02, 14) };
++        let mut dec = Decoding::new(self, lang);
++        for (j, tk) in toks.iter().enumerate() {
++            let f = tk.frame as usize;
++            if tk.sure < unsure && f < te {
++                // until a little after the word that follows this one's end
++                let mut e = j + 1;
++                while !chars && e < toks.len() && e < j + 6 && !starts(toks[e].id) {
++                    e += 1;
++                }
++                let end = toks.get(e + 1).map_or(te, |n| (n.frame as usize + 4).max(f + least).min(te));
++                let after = toks.iter().position(|n| n.frame as usize >= end).unwrap_or(toks.len()).max(j + 1);
++                let run = |init: Vec<(usize, Hyp)>, from: usize| -> Vec<Hyp> {
++                    let (x, n) = (&enc[from * d..end * d], end - from);
++                    match &self.dur {
++                        Some(dur) => self.beam_tdt(dur, x, n, lang, width, None, init, from as u32),
++                        None => {
++                            let mut hyps: Vec<Hyp> = init.into_iter().map(|h| h.1).collect();
++                            self.beam_rnnt(x, n, lang, &mut hyps, from as u32, width, None);
++                            hyps
++                        }
++                    }
++                };
++                let hyp = |dec: Decoding, logp: f32, toks: Vec<Token>| Hyp { dec, logp, toks, pending: false, ctx: 0 };
++                let mut hyps = run(vec![(0, hyp(dec.clone(), 0.0, Vec::new()))], f);
++                // the rivals: the likeliest tokens here that say something else
++                let row = self.joint_rows(&self.joiner.enc.apply(&enc[f * d..(f + 1) * d], 1), 0, &[&dec]);
++                let logit = out.apply(&row, 1);
++                let top = logit.iter().cloned().fold(f32::MIN, f32::max);
++                let lse = crate::kernels::log_sum_exp(&logit, top);
++                let mut rivals: Vec<(f32, u32)> = Vec::new();
++                let mut order: Vec<usize> = (0..logit.len()).collect();
++                order.sort_unstable_by(|&a, &b| logit[b].total_cmp(&logit[a]));
++                for k in order.into_iter().take(24) {
++                    let s = sound(ids[k]);
++                    if logit[k] > top - 6.0 && !s.is_empty() && s != sound(tk.id) && !rivals.iter().any(|r| sound(r.1) == s) {
++                        rivals.push((logit[k] - lse, ids[k]));
++                        if rivals.len() == RIVALS {
++                            break;
++                        }
++                    }
++                }
++                for (lp, id) in rivals {
++                    let mut dc = dec.clone();
++                    self.advance(&mut dc, id);
++                    let first = Token { id, frame: f as u32, logp: lp, sure: 0.0 };
++                    if let Some(dur) = &self.dur {
++                        let mut ld = dur.apply(&row, 1);
++                        let l = crate::kernels::log_sum_exp(&ld, ld.iter().cloned().fold(f32::MIN, f32::max));
++                        ld.iter_mut().for_each(|v| *v -= l);
++                        let init = ld.iter().enumerate().map(|(n, &l)| (n, hyp(dc.clone(), lp + l, vec![first]))).collect();
++                        hyps.extend(run(init, f));
++                    } else if f + 1 < end {
++                        hyps.extend(run(vec![(0, hyp(dc, lp, vec![first]))], f + 1));
++                    }
++                }
++                let best = hyps.iter().map(|h| h.logp).fold(f32::MIN, f32::max);
++                for h in hyps.iter().filter(|h| h.logp > best - 9.0) {
++                    let (old, new) = (&toks[j..after], &h.toks);
++                    let tail = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a.id == b.id && a.frame.abs_diff(b.frame) < 5).count();
++                    if tail == 0 && end < te {
++                        continue; // not back on the text: the end of this reading is cut off
++                    }
++                    let mut head = old.iter().zip(new).take_while(|(a, b)| a.id == b.id).count();
++                    head = head.min(old.len().min(new.len()) - tail);
++                    let (at, n) = (j + head, old.len() - tail - head);
++                    let new: Vec<u32> = new[head..new.len() - tail].iter().map(|t| t.id).collect();
++                    let say = |v: &mut dyn Iterator<Item = u32>| v.map(sound).collect::<String>();
++                    if say(&mut new.iter().copied()) == say(&mut toks[at..at + n].iter().map(|t| t.id)) {
++                        continue; // only spaces, capitals or punctuation differ
++                    }
++                    let score = h.logp - best;
++                    match found.iter_mut().find(|a| a.at == at && a.n == n && a.toks == new) {
++                        Some(a) => a.score = a.score.max(score),
++                        None => found.push(Alt { at, n, toks: new, score }),
++                    }
++                }
++            }
++            self.advance(&mut dec, tk.id);
++        }
++        found.sort_by(|a, b| b.score.total_cmp(&a.score));
++        found
++    }
++
+     /// Second pass + P(the speaker has finished) from the end-of-turn head (None if the file has no head): the last
+     /// HEAD_K encoder frames and the decoder output after the last text tokens (<eou>, id 12, skipped).
+     pub fn full_head(&self, audio: &[f32], lang: usize) -> (Vec<Token>, Option<f32>) {
 diff --git a/src/session.rs b/src/session.rs
-index 21ba657..8ca38ff 100644
+index 21ba657..ee4a4ae 100644
 --- a/src/session.rs
 +++ b/src/session.rs
 @@ -239,7 +239,7 @@ impl<'m> Session<'m> {
@@ -189,7 +421,7 @@ index 21ba657..8ca38ff 100644
          ws = units(ws, self.m.asr.langs[self.lang].units);
          let sp = spans(&ws, from, |f| usize::try_from(f - f0).ok().and_then(|i| self.vf.get(i).copied()));
 -        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
-+        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { toks: crate::text::tokens(&w), text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
++        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { toks: crate::text::tokens(&w), alts: Vec::new(), text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
      }
  
      fn stream_words(&self) -> Vec<W> {
@@ -198,7 +430,7 @@ index 21ba657..8ca38ff 100644
          }
          let mut key = String::new();
 -        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false }].iter()).chain(&tail) {
-+        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false, toks: Vec::new() }].iter()).chain(&tail) {
++        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false, toks: Vec::new(), alts: Vec::new() }].iter()).chain(&tail) {
              key.push_str(&w.text);
              key.push(' ');
          }
@@ -280,14 +512,14 @@ index 6359e55..fee970f 100644
  fn lag() -> f64 {
      std::env::var("TINYASR_LAG").ok().and_then(|v| v.parse().ok()).unwrap_or(LAG)
 diff --git a/src/tinypar.rs b/src/tinypar.rs
-index d4dd3a7..b839ce1 100644
+index d4dd3a7..5ed46bf 100644
 --- a/src/tinypar.rs
 +++ b/src/tinypar.rs
 @@ -842,6 +842,7 @@ impl ParaState {
                      start,
                      end: start,
                      join: true,
-+                    toks: Vec::new(),
++                    toks: Vec::new(), alts: Vec::new(),
                  });
                  for (wi, mut w) in sp.into_iter().enumerate() {
                      if wi == 0 {
@@ -295,7 +527,7 @@ index d4dd3a7..b839ce1 100644
                      start: st,
                      end: st,
                      join: true,
-+                    toks: Vec::new(),
++                    toks: Vec::new(), alts: Vec::new(),
                  });
                  for (wi, mut w) in ws.into_iter().enumerate() {
                      if wi == 0 {
@@ -304,7 +536,7 @@ index d4dd3a7..b839ce1 100644
          let mk = |s: &str| -> Vec<Word> {
              s.split_whitespace()
 -                .map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false })
-+                .map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false, toks: Vec::new() })
++                .map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false, toks: Vec::new(), alts: Vec::new() })
                  .collect()
          };
          // Simulate a long speech where piece 4 is cut mid-sentence after "вы" (no terminal punctuation)

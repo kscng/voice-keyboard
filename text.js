@@ -1,6 +1,7 @@
 // Pure text rules: recognizer words -> tokens (one per tappable key), cleanup, voice commands, replacing words.
 // A token is { pre, text, punct, start, end, clip, p }: pre is the space before it, punct what trails it, p how sure
 // the recognizer is of it (0 to 1; undefined for typed words) and doubt what to make of that (0 fine, 1 check, 2 wrong?).
+// alts are other things it may have heard there: see otherReadings.
 
 const PUNCT = /[.,!?;:…。，！？；：、]+$/u;
 const ENDS = /[.!?…。！？]/u;
@@ -53,11 +54,13 @@ const LATE = 0.2;
 
 export function tokenize(words, lang, clip = null) {
   let s = '';
+  const readings = []; // what each word's alts say, with the place in s they count from
   const at = []; // [start, end, piece, its probability] of each character
   for (const w of words) {
     const t = w.text.replace(/\s+/g, ' ');
     if (!t.trim()) continue;
     if (s && !w.join) { s += ' '; at.push([w.start, w.start]); }
+    if (w.alts) readings.push([s.length, w.alts]);
     const step = (w.end - w.start) / t.length;
     let k = 0;
     for (let i = 0; i < t.length; i++) {
@@ -75,13 +78,13 @@ export function tokenize(words, lang, clip = null) {
   } else {
     for (const m of s.matchAll(/\S+/g)) spans.push([m.index, m[0]]);
   }
-  const out = [];
+  const out = [], where = []; // where: each token's [from, to) in s
   let space = '';
   for (const [i, seg] of spans) {
     if (!seg.trim()) { space = ' '; continue; }
     const punct = seg.match(PUNCT)?.[0] ?? '';
     const text = seg.slice(0, seg.length - punct.length);
-    if (!text) { if (out.length) out.at(-1).punct += punct; continue; }
+    if (!text) { if (out.length) { out.at(-1).punct += punct; where.at(-1)[1] = i + seg.length; } continue; }
     const pre = lang === 'yue' ? space : out.length ? ' ' : '';
     // Sure of a word means sure of every piece of it. Its punctuation doesn't count.
     const pieces = new Map();
@@ -91,10 +94,66 @@ export function tokenize(words, lang, clip = null) {
       t.p = [...pieces.values()].reduce((a, b) => a * b, 1);
       t.doubt = doubt(t.p, lang);
     }
-    out.push(t);
+    out.push(t); where.push([i, i + seg.length]);
     space = '';
   }
+  otherReadings(s, out, where, readings, lang);
   return out;
+}
+
+// Gives each token the other readings that touch it: { back, n, was, text }. A reading replaces n whole tokens, the
+// first of them `back` places before this one, by text. The recognizer lists them likeliest first, each as [letters
+// before the change, letters it replaces, new text, P against the best reading].
+const bare = s => low(s).replace(/[^\p{L}\p{N}]/gu, '');
+function otherReadings(s, tokens, where, readings, lang) {
+  if (!readings.length) return;
+  const letters = [...s.matchAll(/[\p{L}\p{N}]/gu)].map(m => [m.index, m.index + m[0].length]);
+  for (const [from, alts] of readings) {
+    const base = letters.findIndex(l => l[0] >= from);
+    for (const [skip, n, text, p] of alts) {
+      if (p < 0.005) continue;
+      const a = base + skip, b = a + n;
+      if (base < 0 || b > letters.length) continue;
+      const left = s.slice(0, a ? letters[a - 1][1] : 0), gap = s.slice(left.length, letters[a]?.[0]);
+      const lead = lang !== 'yue' && /^\s/.test(text) && a ? (gap.trim() ? gap.trimEnd() : '') + ' ' : '';
+      const now = left + lead + text.trim() + s.slice(b ? letters[b - 1][1] : 0);
+      // what really differs, then out to whole tokens
+      let lo = 0, hi = 0;
+      while (lo < Math.min(s.length, now.length) && low(s[lo]) === low(now[lo])) lo++;
+      while (hi < Math.min(s.length, now.length) - lo && low(s.at(-1 - hi)) === low(now.at(-1 - hi))) hi++;
+      let i = where.findLastIndex(w => w[0] <= lo), j = where.findIndex(w => w[1] >= s.length - hi);
+      if (i < 0) i = 0;
+      if (j < 0) j = where.length - 1;
+      if (j < i) j = i;
+      if (j - i > 3) continue;
+      const was = s.slice(where[i][0], where[j][1]);
+      const to = now.slice(where[i][0], now.length - (s.length - where[j][1])).replace(/[«»“”"]/g, '').trim().replace(PUNCT, '');
+      if (!bare(to) || bare(to) === bare(was)) continue;
+      // Small changes come first: of two equally likely ones, the shorter is easier to read and to judge.
+      const extra = j - i + Math.max(0, [...bare(to)].length - [...bare(was)].length - 2);
+      if (extra > 5) continue;
+      for (let k = i; k <= j; k++) {
+        const list = tokens[k].alts ??= [];
+        if (!list.some(o => bare(o.text) === bare(to) && o.back === k - i && o.n === j - i + 1)) list.push({ back: k - i, n: j - i + 1, was: bare(was), text: to, fit: p / (1 + 2 * extra) });
+      }
+    }
+  }
+}
+
+// The readings to offer for token i. One is left out once the words it would replace have changed.
+export const choices = (tokens, i) => (tokens[i].alts ?? []).filter(o => i >= o.back &&
+  bare(tokens.slice(i - o.back, i - o.back + o.n).map(t => t.text + t.punct).join('')) === o.was)
+  .sort((a, b) => b.fit - a.fit).slice(0, CHOICES);
+const CHOICES = 4;
+
+
+export function takeReading(tokens, i, o, lang) {
+  const from = i - o.back, to = from + o.n - 1, a = tokens[from], b = tokens[to];
+  const mid = typed(o.text, lang).map(t => ({ ...t, start: a.start, end: b.end, clip: a.clip }));
+  mid[0].pre = a.pre;
+  mid.at(-1).punct = b.punct;
+  if (lang === 'en' && startsSentence(tokens, from)) mid[0].text = capital(mid[0].text);
+  return [...tokens.slice(0, from), ...mid, ...tokens.slice(to + 1)];
 }
 
 export const textOf = tokens => tokens.map((t, i) => (i ? t.pre : '') + t.text + t.punct).join('');
