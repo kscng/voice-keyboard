@@ -1,5 +1,5 @@
 // TinyASR in a worker. Live text comes from a streaming session; the text that is kept comes from one full pass over
-// the finished recording. Loading and threads follow TinyASR's own web demo (Apache-2.0, see vendor/).
+// the finished recording. Loading and threads follow TinyASR's own web demo (Apache-2.0, see vendor/README.md).
 const MODELS = 'https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/';
 const CACHE = 'voicekb-models-1';
 const SPIN = 2000; // checks before sleeping: the next step usually comes within microseconds
@@ -150,7 +150,7 @@ function final({ lang, pcm, names }) {
     const key = ws => ws.map(w => w.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).join(' ');
     if (k >= 1 && k % 1 === 0 && key(got.slice(0, k)) === key(got.slice(k, 2 * k)) && key(got.slice(0, k)) === key(got.slice(2 * k))) again = got.slice(0, k);
   }
-  return again.map(w => ({ ...w, ...whole })); // these times belong to the made-up clips
+  return again.map(w => ({ ...w, ...whole, untimed: true })); // these times belong to the made-up clips
 }
 function speech(pcm) {
   const F = 320, GAP = 13, level = []; // 20 ms frames; about 0.25 s is kept each side, as words need the pause around them

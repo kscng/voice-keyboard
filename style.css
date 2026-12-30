@@ -41,6 +41,13 @@ h1 { font-size: 17px; margin: 0; } header p { margin: 0; font-size: 13px; color:
 #tiles { height: clamp(108px, 21vh, 190px); overflow-y: auto; display: flex; flex-wrap: wrap; gap: 8px 6px; align-content: flex-start; padding: 6px 2px 8px; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #tiles > button { background: var(--key); box-shadow: 0 3px 0 var(--keyedge); padding: 0 12px; font-size: 19px; min-width: 40px; max-width: 100%; overflow-wrap: anywhere; touch-action: pan-y; }
 #tiles > button.sel { background: var(--pick); color: var(--pickink); }
+#tiles > button.num { min-height: 50px; line-height: 1.15; padding-block: 4px; }
+#tiles small { display: block; font-size: 12px; color: var(--keysoft); font-variant-numeric: tabular-nums; }
+#tiles > button[data-doubt="1"] { outline: 2px dashed var(--pick); outline-offset: -3px; }
+#tiles > button[data-doubt="2"] { background: #ffb29f; color: var(--hotink); --keysoft: #5e1a0c; }
+#tiles > button.sel { --keysoft: #5a4205; }
+#tiles > button.sel[data-doubt] { background: var(--pick); color: var(--pickink); }
+#tiles > button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 #tiles > button.live { opacity: .55; }
 #tiles > p { margin: auto; text-align: center; color: var(--keysoft); max-width: 30ch; }
 #fix { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: 8px; }

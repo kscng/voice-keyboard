@@ -1,0 +1,310 @@
+diff --git a/src/ffi.rs b/src/ffi.rs
+index 4d4f8cc..d73b88b 100644
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -143,6 +143,20 @@ fn words(ws: &[Word], o: &mut String) {
+         push_fixed(o, w.start, 2);
+         o.push_str(",\"end\":");
+         push_fixed(o, w.end, 2);
++        if !w.toks.is_empty() {
++            // [offset, time, P(token), P(token) if some text is written here]
++            o.push_str(",\"toks\":[");
++            for (k, &(at, t, lp, sure)) in w.toks.iter().enumerate() {
++                o.push_str(if k > 0 { ",[" } else { "[" });
++                push_u64(o, at as u64);
++                for (v, dp) in [(t, 2), (crate::kernels::exp(lp), 3), (crate::kernels::exp(sure), 3)] {
++                    o.push(',');
++                    push_fixed(o, v, dp);
++                }
++                o.push(']');
++            }
++            o.push(']');
++        }
+         o.push_str(if w.join { ",\"join\":true}" } else { "}" });
+     }
+     o.push(']');
+@@ -609,7 +623,7 @@ mod tests {
+     #[test]
+     fn events_json_formats_floats_and_escapes() {
+         let ev = [
+-            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true }]),
++            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true, toks: Vec::new() }]),
+             Event::Eou { at: 12.344, p: 0.9876 },
+         ];
+         let got = events_json(&ev);
+diff --git a/src/file.rs b/src/file.rs
+index d761668..4930c30 100644
+--- a/src/file.rs
++++ b/src/file.rs
+@@ -209,7 +209,7 @@ impl<'m> Transcription<'m> {
+         if let Some(&(_, e)) = sp.last() {
+             self.last_end = e as f64;
+         }
+-        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
++        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { toks: crate::text::tokens(&w), text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
+     }
+ }
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index 1928d30..24bc644 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -119,6 +119,8 @@ pub struct Word {
+     pub start: f32,
+     pub end: f32,
+     pub join: bool,
++    /// Its tokens: (offset in `text` in UTF-16 units, time in s, log-probability, log-probability among text tokens).
++    pub toks: Vec<(u32, f32, f32, f32)>,
+ }
+ 
+ /// What recognition reports, in order.
+diff --git a/src/model.rs b/src/model.rs
+index d9b2588..45c5eca 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1130,6 +1130,38 @@ pub struct Token {
+     pub id: u32,
+     pub frame: u32,
+     pub logp: f32,
++    /// Log-probability of its text among all text tokens. In `logp` it also competes with blank ("nothing yet"), with
++    /// punctuation and with its own twins (other case, with or without a space, a shorter piece of the same text), none of which make the word unsure.
++    pub sure: f32,
++}
++
++/// What a token says, for [`Token::sure`]: its letters and digits in lower case, without the space before them. Empty
++/// for blank, punctuation and special tokens.
++fn sounds(pieces: &[String]) -> Vec<String> {
++    let text = |(i, p): (usize, &String)| if i == 0 || p.starts_with('<') { String::new() } else { crate::text::norm(p) };
++    pieces.iter().enumerate().map(text).collect()
++}
++
++/// [`Token::sure`] of output `k` from the frame's logits: the share of its text among all text. A shorter piece that
++/// begins the same text agrees with it: words can be written in several ways ("으로" or "으" + "로").
++fn sure(k: usize, ids: &[u32], logit: &[f32], lse: f32, sounds: &[String]) -> f32 {
++    let of = |i: usize| sounds.get(ids[i] as usize).map_or("", |s| s.as_str());
++    let me = of(k);
++    if me.is_empty() {
++        return 0.0;
++    }
++    let (mut same, mut all) = (0.0f32, 0.0f32);
++    for (i, &v) in logit.iter().enumerate() {
++        // less than one in a million changes nothing
++        if v - lse > -14.0 && !of(i).is_empty() {
++            let p = exp(v - lse);
++            all += p;
++            if me.starts_with(of(i)) {
++                same += p;
++            }
++        }
++    }
++    if all > 0.0 { (same / all).ln().min(0.0) } else { 0.0 }
+ }
+ 
+ 
+@@ -1344,6 +1376,7 @@ pub struct Model {
+     pub left: usize,
+     pub chunk: usize,
+     pub pieces: Vec<String>,
++    sounds: Vec<String>, // by token id
+     /// The languages, in the model's order (its lang_embed rows and output blocks).
+     pub langs: Vec<LangInfo>,
+     /// VAD speech hysteresis thresholds: speech starts above `vad_on` and ends at or below `vad_off` (TZF7: "vad_on" /
+@@ -1784,6 +1817,7 @@ impl Model {
+             pos_dim,
+             left,
+             chunk,
++            sounds: sounds(&w.pieces),
+             pieces: core::mem::take(&mut w.pieces),
+             langs,
+             vad_on,
+@@ -2114,7 +2148,7 @@ impl Model {
+                     break;
+                 }
+                 let lse = crate::kernels::log_sum_exp(&logit, m);
+-                toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse });
++                toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse, sure: sure(best, ids, &logit, lse, &self.sounds) });
+                 self.advance(dec, id);
+             }
+         }
+@@ -2152,7 +2186,7 @@ impl Model {
+         let ep = self.joiner.enc.apply(enc, t);
+         let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+-        let mut cand: Vec<(f32, usize, usize, f32)> = Vec::with_capacity(beam + 1); // (score, hyp, output index, token logp)
++        let mut cand: Vec<(f32, usize, usize, f32, f32)> = Vec::with_capacity(beam + 1); // (score, hyp, output index, token logp, frame's log-sum)
+         let mut pend: Vec<u32> = Vec::with_capacity(beam);
+         for i in 0..t {
+             cand.clear();
+@@ -2174,7 +2208,7 @@ impl Model {
+                     }
+                     if cand.len() < beam || score.total_cmp(&cand.last().unwrap().0).is_gt() {
+                         let pos = cand.iter().position(|c| score.total_cmp(&c.0).is_gt()).unwrap_or(cand.len());
+-                        cand.insert(pos, (score, hi, k, v - lse));
++                        cand.insert(pos, (score, hi, k, v - lse, lse));
+                         if cand.len() > beam {
+                             cand.pop();
+                         }
+@@ -2183,7 +2217,7 @@ impl Model {
+             }
+             let n = cand.len();
+             let mut next: Vec<Hyp> = Vec::with_capacity(n);
+-            for &(score, hi, k, lp) in &cand {
++            for &(score, hi, k, lp, lse) in &cand {
+                 let id = ids[k];
+                 let mut hy = hyps[hi].clone();
+                 hy.logp = score;
+@@ -2191,7 +2225,7 @@ impl Model {
+                     if let Some(cg) = ctx {
+                         hy.ctx = cg.step(hy.ctx, id).0;
+                     }
+-                    hy.toks.push(Token { id, frame: frame0 + i as u32, logp: lp });
++                    hy.toks.push(Token { id, frame: frame0 + i as u32, logp: lp, sure: sure(k, ids, &lg[hi * vn..(hi + 1) * vn], lse, &self.sounds) });
+                     hy.pending = true;
+                 }
+                 if let Some(o) = next.iter_mut().find(|o| o.toks.len() == hy.toks.len() && o.toks.iter().zip(&hy.toks).all(|(a, b)| a.id == b.id)) {
+@@ -2322,7 +2356,7 @@ impl Model {
+                             if let Some(cg) = ctx {
+                                 nh.ctx = cg.step(nh.ctx, id).0;
+                             }
+-                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
++                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k], sure: sure(k, ids, &lt, 0.0, &self.sounds) });
+                             nh.pending = true;
+                         }
+                         if d == 0 {
+@@ -2387,7 +2421,7 @@ impl Model {
+                 d = argmax(&dl, 0);
+                 let m = logit[best];
+                 let lse = crate::kernels::log_sum_exp(&logit, m);
+-                toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse });
++                toks.push(Token { id, frame: frame0 + i as u32, logp: m - lse, sure: sure(best, ids, &logit, lse, &self.sounds) });
+                 self.advance(dec, id);
+                 dec.run = if d == 0 { dec.run + 1 } else { 0 };
+                 if dec.run >= TDT_MAX_SYM {
+diff --git a/src/session.rs b/src/session.rs
+index 21ba657..8ca38ff 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -239,7 +239,7 @@ impl<'m> Session<'m> {
+         let mut ws: Vec<W> = ws.iter().zip(texts).map(|(w, text)| W { w: text, ..w.clone() }).collect();
+         ws = units(ws, self.m.asr.langs[self.lang].units);
+         let sp = spans(&ws, from, |f| usize::try_from(f - f0).ok().and_then(|i| self.vf.get(i).copied()));
+-        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
++        ws.into_iter().zip(sp).map(|(w, (start, end))| Word { toks: crate::text::tokens(&w), text: show_quotes(w.w, &self.m.asr.langs[self.lang]), start, end, join: w.join }).collect()
+     }
+ 
+     fn stream_words(&self) -> Vec<W> {
+@@ -333,7 +333,7 @@ impl<'m> Session<'m> {
+             w.text = close(&w.text, false, lang);
+         }
+         let mut key = String::new();
+-        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false }].iter()).chain(&tail) {
++        for w in open.iter().chain([Word { text: "\0".into(), start: 0.0, end: 0.0, join: false, toks: Vec::new() }].iter()).chain(&tail) {
+             key.push_str(&w.text);
+             key.push(' ');
+         }
+diff --git a/src/text.rs b/src/text.rs
+index 6359e55..fee970f 100644
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -19,6 +19,8 @@ pub struct W {
+     pub tw: f64,
+     pub lp: f32,
+     pub ts: Vec<(usize, f64)>,
++    /// Each token's [`Token::logp`] and [`Token::sure`], in the order of `ts`.
++    pub ps: Vec<(f32, f32)>,
+     pub join: bool,
+ }
+ 
+@@ -34,6 +36,7 @@ pub fn words(pieces: &[String], tk: &[Token], t0: f64) -> Vec<W> {
+         match out.last_mut() {
+             Some(last) if !p.starts_with('▁') => {
+                 last.ts.push((last.w.len(), t));
++                last.ps.push((k.logp, k.sure));
+                 last.w.push_str(p);
+                 last.te = t;
+                 if p.chars().any(char::is_alphanumeric) {
+@@ -41,7 +44,7 @@ pub fn words(pieces: &[String], tk: &[Token], t0: f64) -> Vec<W> {
+                 }
+                 last.lp = k.logp;
+             }
+-            _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], join: false }),
++            _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], ps: alloc::vec![(k.logp, k.sure)], join: false }),
+         }
+     }
+     out.retain(|w| !w.w.is_empty());
+@@ -69,6 +72,12 @@ pub fn units(ws: Vec<W>, mode: Units) -> Vec<W> {
+     }
+ }
+ 
++/// The tokens of bytes `b0..end` of a word, for a unit cut out of it: the one `b0` falls in and those that begin after.
++fn cut_tokens(w: &W, b0: usize, end: usize) -> (Vec<(usize, f64)>, Vec<(f32, f32)>) {
++    let first = w.ts.iter().rposition(|(o, _)| *o <= b0).unwrap_or(0);
++    w.ts.iter().zip(&w.ps).skip(first).take_while(|((o, _), _)| *o < end).map(|(&(o, t), &p)| ((o.saturating_sub(b0), t), p)).unzip()
++}
++
+ /// Khmer syllables (see [`units`]).
+ fn khmer_units(ws: Vec<W>) -> Vec<W> {
+     let khmer = |c: char| ('\u{1780}'..='\u{17FF}').contains(&c);
+@@ -124,7 +133,8 @@ fn khmer_units(ws: Vec<W>) -> Vec<W> {
+             let (b0, b1) = (ch[x].0, ch[y - 1].0);
+             let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+             let (t, te) = (time(b0), time(b1));
+-            out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++            let (ts, ps) = cut_tokens(&w, b0, end);
++            out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts, ps, join: k > 0 || w.join });
+         }
+     }
+     out
+@@ -160,7 +170,8 @@ fn char_units(w: W, out: &mut Vec<W>) {
+         let (b0, b1) = (ch[x].0, ch[y - 1].0);
+         let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+         let (t, te) = (time(b0), time(b1));
+-        out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++        let (ts, ps) = cut_tokens(&w, b0, end);
++        out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts, ps, join: k > 0 || w.join });
+     }
+ }
+ 
+@@ -201,6 +212,13 @@ pub fn spans(ws: &[W], mut from: f64, voiced: impl Fn(i64) -> Option<bool>) -> V
+     out.into_iter().map(|(a, b)| ((a as f64 * 0.04) as f32, (b as f64 * 0.04) as f32)).collect()
+ }
+ 
++/// The word's tokens for [`crate::Word::toks`]: where each begins in the text (UTF-16 units, as JavaScript, Java and
++/// Swift's NSString count), when it is heard (s) and its log-probabilities.
++pub fn tokens(w: &W) -> Vec<(u32, f32, f32, f32)> {
++    let at = |b: usize| w.w.char_indices().take_while(|(i, _)| *i < b).map(|(_, c)| c.len_utf16() as u32).sum();
++    w.ts.iter().zip(&w.ps).map(|(&(b, t), &(lp, sure))| (at(b), (t - lag()).max(0.0) as f32, lp, sure)).collect()
++}
++
+ #[cfg(feature = "std")]
+ fn lag() -> f64 {
+     std::env::var("TINYASR_LAG").ok().and_then(|v| v.parse().ok()).unwrap_or(LAG)
+diff --git a/src/tinypar.rs b/src/tinypar.rs
+index d4dd3a7..b839ce1 100644
+--- a/src/tinypar.rs
++++ b/src/tinypar.rs
+@@ -842,6 +842,7 @@ impl ParaState {
+                     start,
+                     end: start,
+                     join: true,
++                    toks: Vec::new(),
+                 });
+                 for (wi, mut w) in sp.into_iter().enumerate() {
+                     if wi == 0 {
+@@ -982,6 +983,7 @@ impl TinyPar {
+                     start: st,
+                     end: st,
+                     join: true,
++                    toks: Vec::new(),
+                 });
+                 for (wi, mut w) in ws.into_iter().enumerate() {
+                     if wi == 0 {
+@@ -1059,7 +1061,7 @@ mod tests {
+         let m = TinyPar::from_bytes(&bytes).expect("load TPAR4");
+         let mk = |s: &str| -> Vec<Word> {
+             s.split_whitespace()
+-                .map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false })
++                .map(|w| Word { text: String::from(w), start: 0.0, end: 0.1, join: false, toks: Vec::new() })
+                 .collect()
+         };
+         // Simulate a long speech where piece 4 is cut mid-sentence after "вы" (no terminal punctuation)

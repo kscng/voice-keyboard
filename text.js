@@ -1,14 +1,15 @@
 // Pure text rules: recognizer words -> tokens (one per tappable key), cleanup, voice commands, replacing words.
-// A token is { pre, text, punct, start, end, clip }: pre is the space before it, punct what trails it.
+// A token is { pre, text, punct, start, end, clip, p }: pre is the space before it, punct what trails it, p how sure
+// the recognizer is of it (0 to 1; undefined for typed words) and doubt what to make of that (0 fine, 1 check, 2 wrong?).
 
 const PUNCT = /[.,!?;:…。，！？；：、]+$/u;
 const ENDS = /[.!?…。！？]/u;
 const low = s => s.toLowerCase().replace(/’/g, "'");
 
 export const LANGS = {
-  en: { name: 'English', key: 'EN', file: 'en-es-it-pt', mb: 32 },
-  ko: { name: '한국어', key: '한', file: 'ko', mb: 38 },
-  yue: { name: '廣東話', key: '粵', file: 'yue', mb: 40 },
+  en: { name: 'English', key: 'EN', file: 'en-es-it-pt', mb: 32, shaky: 0.9 },
+  ko: { name: '한국어', key: '한', file: 'ko', mb: 38, shaky: 0.9 },
+  yue: { name: '廣東話', key: '粵', file: 'yue', mb: 40, shaky: 0.8 },
 };
 
 const FILLERS = {
@@ -41,19 +42,31 @@ function* yueWords(s) {
   for (let i = 0; i + 1 < at.length; i++) yield [at[i], s.slice(at[i], at[i + 1])];
 }
 
-// TinyASR reports a word about 0.2 s after it is heard, and gives Cantonese as one timed block per sentence, so
-// each character's time is estimated from its place in its block.
+// Measured on 197 recordings: under a language's shaky level are 52 to 61% of the wrong words, and 27 to 46% of the
+// words there are wrong. Under DOUBTFUL more than half are (54 to 91%), but few words get that low.
+const DOUBTFUL = 0.5;
+const doubt = (p, lang) => p >= LANGS[lang].shaky ? 0 : p >= DOUBTFUL ? 1 : 2;
+
+// TinyASR reports a word about 0.2 s after it is heard. A Cantonese sentence is one timed block; the times inside it
+// come from its pieces (toks: [offset, time, P, P if any text belongs here]).
 const LATE = 0.2;
 
 export function tokenize(words, lang, clip = null) {
   let s = '';
-  const at = []; // [start, end] of each character
+  const at = []; // [start, end, piece, its probability] of each character
   for (const w of words) {
     const t = w.text.replace(/\s+/g, ' ');
     if (!t.trim()) continue;
     if (s && !w.join) { s += ' '; at.push([w.start, w.start]); }
     const step = (w.end - w.start) / t.length;
-    for (let i = 0; i < t.length; i++) at.push([Math.max(0, w.start + i * step - LATE), w.start + (i + 1) * step]);
+    let k = 0;
+    for (let i = 0; i < t.length; i++) {
+      while (k + 1 < w.toks?.length && w.toks[k + 1][0] <= i) k++;
+      const piece = w.toks?.[k], timed = piece && !w.untimed;
+      const from = timed ? piece[1] : w.start + i * step;
+      const to = !timed ? w.start + (i + 1) * step : Math.max(piece[1] + 0.2, w.toks[k + 1]?.[1] ?? w.end);
+      at.push([Math.max(0, from - LATE), to, piece, piece?.[3]]);
+    }
     s += t;
   }
   const spans = [];
@@ -70,7 +83,15 @@ export function tokenize(words, lang, clip = null) {
     const text = seg.slice(0, seg.length - punct.length);
     if (!text) { if (out.length) out.at(-1).punct += punct; continue; }
     const pre = lang === 'yue' ? space : out.length ? ' ' : '';
-    out.push({ pre, text, punct, start: at[i][0], end: at[i + text.length - 1][1], clip });
+    // Sure of a word means sure of every piece of it. Its punctuation doesn't count.
+    const pieces = new Map();
+    for (let j = 0; j < text.length; j++) if (at[i + j][2] && /[\p{L}\p{N}]/u.test(text[j])) pieces.set(at[i + j][2], at[i + j][3]);
+    const t = { pre, text, punct, start: at[i][0], end: at[i + text.length - 1][1], clip };
+    if (pieces.size) {
+      t.p = [...pieces.values()].reduce((a, b) => a * b, 1);
+      t.doubt = doubt(t.p, lang);
+    }
+    out.push(t);
     space = '';
   }
   return out;

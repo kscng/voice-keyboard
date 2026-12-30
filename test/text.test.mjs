@@ -55,6 +55,20 @@ test('a Cantonese block is timed by position', () => {
   assert.deepEqual(t.map(k => +k.start.toFixed(1)), [0.8, 2.8, 4.8]);
   assert.deepEqual(t.map(k => +k.end.toFixed(1)), [3, 5, 7]);
 });
+test('a word is as sure as all its pieces together, not its punctuation', () => {
+  const [a, b] = tokenize([
+    { text: 'Friday,', start: 1, end: 2, toks: [[0, 1, 0.2, 0.9], [3, 1.4, 0.9, 0.5], [6, 1.9, 0.1, 0.1]] },
+    { text: 'ok', start: 2, end: 3, toks: [[0, 2, 0.4, 1]] },
+  ], 'en');
+  assert.equal(+a.p.toFixed(2), 0.45);
+  assert.equal(b.p, 1);
+  assert.deepEqual([a.doubt, b.doubt], [2, 0]);
+  assert.equal(say('typed')[0].p, undefined);
+});
+test('Cantonese pieces carry their own times', () => {
+  const t = tokenize([{ text: '我哋聽日', start: 1, end: 4, toks: [[0, 1, 1, 0.9], [1, 1.2, 1, 0.8], [2, 3, 1, 1], [3, 3.2, 1, 1]] }], 'yue');
+  assert.deepEqual(t.map(k => [k.text, +k.start.toFixed(1), +k.end.toFixed(1), +k.p.toFixed(2)]), [['我哋', 0.8, 3, 0.72], ['聽日', 2.8, 4, 1]]);
+});
 test('deleting the last word keeps the full stop', () => {
   assert.equal(textOf(removeRange(say('See you there now.'), 3, 3)), 'See you there.');
   assert.equal(textOf(removeRange(say('One two.'), 0, 1)), '');

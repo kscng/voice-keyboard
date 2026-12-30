@@ -124,7 +124,7 @@ async function finish() {
     const raw = tokenize(result, r.lang, pcm);
     const said = store.get('clean', true) ? clean(raw, r.lang) : raw;
     if (!said.length) throw new Error(r.sel ? "Didn't catch that. Say it with the word next to it, or type it." : "Didn't catch any words. Try again a little closer.");
-    record(r, textOf(raw), pcm.length / RATE, ms);
+    record(r, raw, pcm.length / RATE, ms);
     if (r.sel) {
       fix(replaceRange(tokens, r.sel.from, r.sel.to, said, r.lang), r.sel, 'voice', said.length);
       note = `Changed to “${textOf(said).replace(/[.。]+$/, '')}”`;
@@ -145,7 +145,7 @@ function change(next) { history.push(tokens); tokens = next; sel = null; }
 function fix(next, s, how) {
   const from = textOf(tokens.slice(s.from, s.to + 1));
   const to = textOf(next.slice(s.from, next.length - (tokens.length - 1 - s.to)));
-  current().fixes.push({ how, from, to });
+  current().fixes.push({ how, from, to, sure: sure(tokens.slice(s.from, s.to + 1)) });
   change(next);
 }
 const choose = (a, b = a) => { sel = { from: Math.min(a, b), to: Math.max(a, b) }; render(); status(); };
@@ -243,14 +243,16 @@ for (const [code, l] of Object.entries(LANGS)) {
 
 // ---- test log ----
 const current = () => entry ??= { at: new Date().toISOString(), lang, heard: [], fixes: [], undos: 0 };
-const record = (r, text, seconds, ms) => current().heard.push({ lang: r.lang, text, seconds: +seconds.toFixed(1), waitMs: Math.round(ms), replacing: r.sel ? textOf(tokens.slice(r.sel.from, r.sel.to + 1)) : undefined });
+const sure = ts => ts.filter(t => t.p !== undefined).map(t => `${t.text} ${Math.round(t.p * 100)}%`).join(', ');
+const record = (r, raw, seconds, ms) => current().heard.push({ lang: r.lang, text: textOf(raw), sure: sure(raw), seconds: +seconds.toFixed(1), waitMs: Math.round(ms), replacing: r.sel ? textOf(tokens.slice(r.sel.from, r.sel.to + 1)) : undefined });
 const logText = () => {
   if (!log.length) return 'Nothing yet. Each message you send is added here.';
   const spoken = log.flatMap(e => e.heard), fixes = log.flatMap(e => e.fixes);
   const clear = log.filter(e => !e.fixes.length).length;
   return `${log.length} messages, ${clear} sent without a fix\n${spoken.length} recordings, ${fixes.length} fixes (${fixes.filter(f => f.how === 'voice').length} by voice)\n\n` + JSON.stringify(log, null, 1);
 };
-$('logBtn').onclick = () => { $('logText').textContent = logText(); $('clean').checked = store.get('clean', true); $('log').showModal(); };
+$('logBtn').onclick = () => { $('logText').textContent = logText(); $('clean').checked = store.get('clean', true); $('numbers').checked = store.get('numbers', true); $('log').showModal(); };
+$('numbers').onchange = () => { store.set('numbers', $('numbers').checked); render(); };
 $('clean').onchange = () => store.set('clean', $('clean').checked);
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText(logText()); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = "Couldn't copy"; } setTimeout(() => { $('copy').textContent = 'Copy'; }, 1500); };
 $('clear').onclick = () => { log = []; names = []; store.set('log', log); store.set('names', names); $('logText').textContent = logText(); };
@@ -258,11 +260,12 @@ $('close').onclick = () => $('log').close();
 
 // ---- drawing ----
 function status(text = '', bad = false) {
-  $('status').textContent = text || (sel ? 'Say only the new words' : tokens.length ? 'Tap a word to fix it' : '');
+  $('status').textContent = text || (sel ? 'Say only the new words' : tokens.some(t => t.doubt) ? 'Check the marked words' : tokens.length ? 'Tap a word to fix it' : '');
   $('status').classList.toggle('bad', bad);
 }
 
 function render() {
+  const numbers = store.get('numbers', true);
   const pre = rec ? tokenize([...rec.done, ...rec.open], rec.lang).map(t => ({ ...t, live: true })) : [];
   let shown = tokens;
   if (pre.length) shown = rec.sel ? replaceRange(tokens, rec.sel.from, rec.sel.to, pre, rec.lang) : append(tokens, pre, rec.lang);
@@ -282,8 +285,14 @@ function render() {
   box.replaceChildren(...shown.map((t, i) => {
     const b = document.createElement('button');
     b.textContent = t.text + t.punct; b.dataset.i = i;
+    if (!t.live && t.p !== undefined) {
+      const pct = Math.min(99, Math.round(t.p * 100)); // it is never certain: some wrong words score this high
+      b.dataset.doubt = t.doubt;
+      b.setAttribute('aria-label', `${b.textContent} ${pct}% sure`);
+      if (numbers) { const s = document.createElement('small'); s.textContent = pct + '%'; b.append(s); }
+    }
     const on = !swapped && !!sel && i >= sel.from && i <= sel.to;
-    b.className = (t.live ? 'live ' : '') + (on ? 'sel' : '');
+    b.className = (numbers ? 'num ' : '') + (t.live ? 'live ' : '') + (on ? 'sel' : '');
     b.setAttribute('aria-pressed', on);
     return b;
   }));

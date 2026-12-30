@@ -25,4 +25,14 @@ Models (32 to 40 MB each) download from Hugging Face on first use and are then k
 | `app.js` | The keyboard and the pretend chat |
 | `sw.js` | Offline use, and the headers that allow several cores |
 
-`vendor/` holds TinyASR's WebAssembly builds, unmodified, under Apache-2.0.
+## Confidence
+
+Each word key shows how sure the recognizer is. A dashed key is worth checking; a pink one is probably wrong. The number is the model's own estimate, not a promise. Measured on [FLEURS](https://huggingface.co/datasets/google/fleurs) test sentences without digits:
+
+| | Words marked | Wrong words that get marked | Marked words that are wrong |
+|---|---|---|---|
+| English | 8% | 61% | 46% |
+| Korean | 9% | 52% | 27% |
+| Cantonese | 19% | 60% | 44% |
+
+`vendor/` holds TinyASR (Apache-2.0), changed to report these numbers: see `vendor/README.md`.
