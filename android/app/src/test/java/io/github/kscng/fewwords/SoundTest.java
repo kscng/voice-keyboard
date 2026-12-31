@@ -24,6 +24,13 @@ public class SoundTest {
     @Test public void waitsThroughAPauseThenEnds() {
         assertEquals(5 + 5 + 30 + 5 + 40, endsAfter(new Sound.Quiet(4), talk(5, 5, 30, 5, 60)), 1);
     }
+    @Test public void noticesAShortPauseLongBeforeTheEnd() {
+        Sound.Quiet q = new Sound.Quiet(4);
+        float[] pcm = talk(5, 5, 10, 5, 30), part = new float[1600];
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < pcm.length; i += 1600) { System.arraycopy(pcm, i, part, 0, 1600); q.done(part, 1600); s.append(q.speaking() ? 's' : q.paused() ? 'p' : '.'); }
+        assertTrue(s.toString(), s.toString().matches("\\.{5}s{5}\\.{5,6}p{4,5}s{5}\\.{5,6}p+"));
+    }
     @Test public void givesTimeToStart() {
         assertEquals(-1, endsAfter(new Sound.Quiet(2), talk(200, 0, 0, 0, 0)));
         assertEquals(250, endsAfter(new Sound.Quiet(2), talk(300, 0, 0, 0, 0)), 1);

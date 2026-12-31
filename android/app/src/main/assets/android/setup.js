@@ -31,6 +31,7 @@ function gate(text = '') {
 function ask(change = false) { typed = ''; first = null; setting = change || !lock.pin; gate(); $('gate').scrollIntoView(); }
 function shut() { typed = ''; first = null; $('gate').hidden = $('settings').hidden = true; }
 function unlock() {
+  const v = saved('speed', null); $('speed').textContent = v ? `Speed on this tablet: the last ${v.sound} seconds of sound took ${v.took} seconds to turn into words.` : '';
   $('gate').hidden = true; $('settings').hidden = false;
   editor($('list'), $('add'), favourites, () => save('favourites', favourites), note);
 }

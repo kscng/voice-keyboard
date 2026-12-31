@@ -30,6 +30,9 @@ final class Sound {
         private float floor = 0.02f, quiet, all;
         private boolean spoke;
         Quiet(float pause) { this.pause = pause; }
+        boolean speaking() { return spoke && quiet == 0; }
+        /** A pause between words: long enough to be worth working out what was said. */
+        boolean paused() { return spoke && quiet >= 0.6f; }
         boolean done(float[] a, int n) {
             float sum = 0;
             for (int i = 0; i < n; i++) sum += a[i] * a[i];

@@ -8,17 +8,22 @@ import java.util.Arrays;
 
 /** One recording: runs until stop(), a long enough quiet, or a minute. */
 final class Mic extends Thread {
-    interface Done { void done(float[] pcm); }
+    /** Called on this thread. */
+    interface Heard {
+        void pause(float[] pcm);                 // a short pause: what was said so far
+        void more();                             // speech went on after that
+        void done(float[] pcm, boolean worked);  // the end; worked: nothing was said since the last pause
+    }
     private final AudioRecord rec;
     private final Sound.Quiet quiet;
-    private final Done done;
+    private final Heard heard;
     private volatile boolean stop, cancel;
 
     @SuppressLint("MissingPermission") // checked by the caller
-    Mic(float pause, Done done) {
+    Mic(float pause, Heard heard) {
         super("mic");
         this.quiet = new Sound.Quiet(pause);
-        this.done = done;
+        this.heard = heard;
         int min = AudioRecord.getMinBufferSize(Speech.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, Speech.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, Speech.RATE));
         if (rec.getState() != AudioRecord.STATE_INITIALIZED) { rec.release(); throw new IllegalStateException("The microphone is busy"); }
@@ -32,6 +37,7 @@ final class Mic extends Thread {
         short[] in = new short[1600];
         float[] f = new float[1600], all = new float[Speech.RATE * 10];
         int n = 0;
+        boolean worked = false;
         while (!stop && n < Speech.RATE * 60) {
             int k = rec.read(in, 0, in.length);
             if (k <= 0) break;
@@ -39,9 +45,12 @@ final class Mic extends Thread {
             if (n + k > all.length) all = Arrays.copyOf(all, all.length * 2);
             System.arraycopy(f, 0, all, n, k);
             n += k;
-            if (quiet.done(f, k)) break;
+            boolean end = quiet.done(f, k);
+            if (worked && quiet.speaking()) { worked = false; heard.more(); }
+            else if (!worked && quiet.paused()) { worked = true; if (!cancel) heard.pause(Arrays.copyOf(all, n)); }
+            if (end) break;
         }
         rec.release();
-        if (!cancel) done.done(Arrays.copyOf(all, n));
+        if (!cancel) heard.done(Arrays.copyOf(all, n), worked);
     }
 }

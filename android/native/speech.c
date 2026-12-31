@@ -5,25 +5,32 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "tinyasr.h"
 
-// The calling thread keeps to the fastest cores, as tinyasr.h advises. Returns how many there are.
+static int number(const char *what, int cpu) {
+    char path[96];
+    int v = 0;
+    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/%s", cpu, what);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    if (fscanf(f, "%d", &v) != 1) v = -1;
+    fclose(f);
+    return v;
+}
+// The calling thread keeps to the fastest cores, as tinyasr.h advises. Older tablets don't tell a core's capacity, so
+// its top speed is used there. Returns how many threads to use.
 static int pin_to_big_cores(void) {
-    int cap[CPU_SETSIZE], n = 0, max = 0, big = 0;
-    for (; n < CPU_SETSIZE; n++) {
-        char path[64];
-        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", n);
-        FILE *f = fopen(path, "r");
-        if (!f) break;
-        if (fscanf(f, "%d", &cap[n]) != 1) cap[n] = 0;
-        fclose(f);
-        if (cap[n] > max) max = cap[n];
-    }
+    int n = (int)sysconf(_SC_NPROCESSORS_CONF), big = 0, max = 0, cap[64];
+    if (n > 64) n = 64;
+    const char *what = number("cpu_capacity", 0) > 0 ? "cpu_capacity" : "cpufreq/cpuinfo_max_freq";
+    for (int i = 0; i < n; i++) if ((cap[i] = number(what, i)) > max) max = cap[i];
+    if (max <= 0) return n >= 4 ? 2 : 1;
     cpu_set_t set;
     CPU_ZERO(&set);
-    for (int i = 0; i < n; i++) if (max > 0 && cap[i] * 10 >= max * 9) { CPU_SET(i, &set); big++; }
-    if (big > 0) sched_setaffinity(0, sizeof set, &set);
-    return big > 4 ? 4 : big > 0 ? big : 1;
+    for (int i = 0; i < n; i++) if (cap[i] * 10LL >= max * 9LL) { CPU_SET(i, &set); big++; }
+    sched_setaffinity(0, sizeof set, &set);
+    return big > 4 ? 4 : big;
 }
 
 static jbyteArray bytes(JNIEnv *env, const char *s, size_t n) {

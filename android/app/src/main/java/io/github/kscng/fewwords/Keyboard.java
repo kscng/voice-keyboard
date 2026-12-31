@@ -21,7 +21,10 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import android.widget.FrameLayout;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -30,13 +33,14 @@ public final class Keyboard extends InputMethodService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Page page;
     private Mic mic;
-    private int turn; // goes up whenever a recording stops mattering, so late words are dropped
+    private volatile int turn; // goes up whenever a recording stops mattering, so late words are dropped
     private TextToSpeech voice;
     private volatile boolean voiceReady;
+    private volatile Map<String, Voice> voices = Collections.emptyMap();
 
     @Override public void onCreate() {
         super.onCreate();
-        voice = new TextToSpeech(this, ok -> { voiceReady = ok == TextToSpeech.SUCCESS; });
+        voice = new TextToSpeech(this, ok -> { voiceReady = ok == TextToSpeech.SUCCESS; if (voiceReady) new Thread(this::findVoices).start(); });
         Speech.THREAD.execute(() -> {
             try { Speech.prepare(this, new JSONObject(orElse(new Page.Bridge(this).get("options"), "{}")).optString("lang", "en")); } catch (Exception e) { Log.w("FewWords", "Model not ready", e); }
         });
@@ -119,41 +123,59 @@ public final class Keyboard extends InputMethodService {
         getSystemService(InputMethodManager.class).showInputMethodPicker();
     }
 
+    /** One go at talking. The words are worked out at each short pause, so they are ready before the long one ends. */
+    private final class Take {
+        final int mine = turn;
+        final String lang, names;
+        volatile int piece;      // goes up when more is said, so words from before that are dropped
+        boolean finished;        // the rest is used on the main thread only
+        String result;
+        Take(String lang, String names) { this.lang = lang; this.names = names; }
+
+        void work(float[] pcm) {
+            int id = ++piece;
+            Speech.THREAD.execute(() -> {
+                if (id != piece || mine != turn) return;
+                JSONArray words = new JSONArray();
+                long t = System.nanoTime();
+                try { if (pcm.length > 5000) words = Speech.words(Keyboard.this, lang, names, pcm); } catch (Exception e) { Log.w("FewWords", "Not recognized", e); }
+                String speed = String.format(Locale.ROOT, "{\"sound\":%.1f,\"took\":%.1f}", pcm.length / 16000f, (System.nanoTime() - t) / 1e9), json = words.toString();
+                Log.i("FewWords", speed);
+                new Page.Bridge(Keyboard.this).set("speed", speed);
+                main.post(() -> { if (id == piece) { result = json; show(); } });
+            });
+        }
+        void finish() { finished = true; if (result == null) tell("thinking", ""); else show(); }
+        private void show() { if (finished) mic = null; tell(finished ? "heard" : "soon", result); }
+        private void tell(String name, String json) { if (mine == turn && page != null) page.tell(name, json); }
+    }
     private void talk(String lang, String names, float pause) {
         drop();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { page.tell("nomic", ""); return; }
-        int mine = turn;
+        Take take = new Take(lang, names);
         try {
-            mic = new Mic(pause, pcm -> {
-                main.post(() -> { if (mine == turn && page != null) page.tell("thinking", ""); });
-                Speech.THREAD.execute(() -> {
-                    JSONArray words = new JSONArray();
-                    long t = System.nanoTime();
-                    try { if (pcm.length > 5000) words = Speech.words(this, lang, names, pcm); } catch (Exception e) { Log.w("FewWords", "Not recognized", e); }
-                    Log.i("FewWords", pcm.length / 16000f + " s of sound took " + (System.nanoTime() - t) / 1000000 + " ms");
-                    String json = words.toString();
-                    main.post(() -> { if (mine == turn && page != null) { mic = null; page.tell("heard", json); } });
-                });
+            mic = new Mic(pause, new Mic.Heard() {
+                @Override public void pause(float[] pcm) { main.post(() -> take.result = null); take.work(pcm); }
+                @Override public void more() { take.piece++; main.post(() -> take.result = null); }
+                @Override public void done(float[] pcm, boolean worked) { if (!worked) pause(pcm); main.post(take::finish); }
             });
             mic.start();
         } catch (RuntimeException e) { Log.w("FewWords", "Microphone", e); page.tell("nomic", ""); }
     }
 
-    private Locale locale(String lang) { return lang.equals("ko") ? Locale.KOREAN : lang.equals("yue") ? new Locale("zh", "HK") : Locale.ENGLISH; }
-    /** Only voices that work on the device: others would send the words away. */
-    private Voice speaker(String lang) {
-        if (!voiceReady) return null;
-        Locale l = locale(lang);
-        Voice best = null;
+    /** Only voices that work on the device: others would send the words away. Slow to ask for, so asked once. */
+    private void findVoices() {
+        Map<String, Voice> found = new HashMap<>();
         try {
             for (Voice v : voice.getVoices()) {
                 if (v.isNetworkConnectionRequired() || v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) continue;
-                if (!v.getLocale().getLanguage().equals(l.getLanguage()) && !(lang.equals("yue") && v.getLocale().getLanguage().equals("yue"))) continue;
-                if (lang.equals("yue") && !v.getLocale().getCountry().equals("HK")) continue;
-                if (best == null || v.getQuality() > best.getQuality()) best = v;
+                String l = v.getLocale().getLanguage(), lang = l.equals("yue") || l.equals("zh") && v.getLocale().getCountry().equals("HK") ? "yue" : l;
+                Voice best = found.get(lang);
+                if (best == null || v.getQuality() > best.getQuality()) found.put(lang, v);
             }
-        } catch (RuntimeException e) { return null; } // some speech engines return nothing at all
-        return best;
+        } catch (RuntimeException e) { return; } // some speech engines return nothing at all
+        voices = found;
+        main.post(() -> { if (page != null) page.tell("voices", ""); });
     }
 
     final class Keys extends Page.Bridge {
@@ -180,9 +202,9 @@ public final class Keyboard extends InputMethodService {
             });
         }
         @JavascriptInterface public void letters() { main.post(Keyboard.this::letters); }
-        @JavascriptInterface public boolean canSay(String lang) { return speaker(lang) != null; }
+        @JavascriptInterface public boolean canSay(String lang) { return voices.containsKey(lang); }
         @JavascriptInterface public void say(String text, String lang) {
-            Voice v = speaker(lang);
+            Voice v = voices.get(lang);
             if (v == null) return;
             voice.setVoice(v);
             voice.setSpeechRate(0.9f);
