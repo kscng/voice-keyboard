@@ -1,0 +1,25 @@
+plugins { id 'com.android.application' }
+
+// The pages share their rules with the web version, so they are copied from it at build time.
+def pages = tasks.register('pages', Sync) {
+    from(rootDir.parentFile) { include 'text.js', 'few-words/search.js', 'few-words/favourites.js', 'few-words/sentence.js', 'few-words/style.css' }
+    into layout.buildDirectory.dir('pages')
+}
+android {
+    namespace 'io.github.kscng.fewwords'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.github.kscng.fewwords'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1'
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    androidResources { noCompress 'bin' }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('pages')
+    sourceSets.main.assets.srcDir layout.projectDirectory.dir('../models')
+    sourceSets.main.jniLibs.srcDir layout.projectDirectory.dir('../libs')
+}
+tasks.named('preBuild') { dependsOn pages }
+dependencies { testImplementation 'junit:junit:4.13.2' }

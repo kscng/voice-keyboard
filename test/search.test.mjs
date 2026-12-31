@@ -41,3 +41,12 @@ test('it waits through pauses and stops after enough quiet', () => {
   assert.equal(run(loud, 5), 0);
   assert.ok(Math.abs(run(quiet, 60) - 40) <= 1);
 });
+
+test('messages keep the whole phrase and offer a fuller one', async () => {
+  const { messages } = await import('../few-words/search.js');
+  const say = s => messages(s.split(' ').map((text, i) => ({ text, pre: i ? ' ' : '' })), 'en').map(o => o.text);
+  assert.deepEqual(say('I want music'), ['I want music']);
+  assert.deepEqual(say('want music'), ['I want music', 'Want music']);
+  assert.deepEqual(say('Music'), ['Music', 'I want music']);
+  assert.deepEqual(say('No'), ['No']);
+});

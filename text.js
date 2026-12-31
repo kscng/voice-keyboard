@@ -133,7 +133,7 @@ function otherReadings(s, tokens, where, readings, lang) {
       const extra = j - i + Math.max(0, [...bare(to)].length - [...bare(was)].length - 2);
       if (extra > 5) continue;
       for (let k = i; k <= j; k++) {
-        const list = tokens[k].alts ??= [];
+        const list = tokens[k].alts ?? (tokens[k].alts = []);
         if (!list.some(o => bare(o.text) === bare(to) && o.back === k - i && o.n === j - i + 1)) list.push({ back: k - i, n: j - i + 1, was: bare(was), text: to, fit: p / (1 + 2 * extra) });
       }
     }

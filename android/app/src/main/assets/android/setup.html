@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../few-words/style.css"><link rel="stylesheet" href="android.css"></head>
+<body class="setup">
+<main>
+  <h1>Few Words</h1>
+  <section id="steps">
+    <p>For a grown-up. Three steps, once.</p>
+    <ol>
+      <li id="s1"><b>Turn it on.</b> In the list, switch on Few Words. Android warns that a keyboard can read what is typed; this one has no internet access and sends nothing.<button class="big" id="turnOn">Turn on</button></li>
+      <li id="s2"><b>Allow the microphone.</b> Speech is turned into words on this tablet and isn’t kept.<button class="big" id="microphone">Allow</button></li>
+      <li id="s3"><b>Choose it.</b> Pick Few Words from the list.<button class="big" id="choose">Choose</button></li>
+    </ol>
+  </section>
+  <section id="ready" hidden>
+    <p><b>It’s ready.</b> Few Words opens wherever there is something to type in. Try it here:</p>
+    <input id="practice" type="search" enterkeyhint="search" placeholder="Tap here" autocomplete="off">
+    <p class="hint">ABC on the keyboard goes back to letters. To return, use the small keyboard symbol at the bottom of the screen, or the button below.</p>
+    <div class="pair"><button id="again">Choose keyboard</button><button id="open">Settings</button></div>
+  </section>
+  <section id="gate" hidden>
+    <h2 id="gateTitle"></h2><p id="gateNote" role="status"></p><p id="dots" aria-hidden="true"></p>
+    <div id="pad"></div>
+  </section>
+  <section id="settings" hidden>
+    <div class="pair"><h2>Settings</h2><button id="lockNow">Lock</button></div>
+    <label>Wait this long after talking stops<select id="pause"><option value="2">2 seconds</option><option value="4">4 seconds</option><option value="7">7 seconds</option><option value="12">12 seconds</option></select></label>
+    <label id="langRow">Language spoken<select id="lang"></select></label>
+    <label class="tick"><input type="checkbox" id="press"> Start the search as soon as a choice is tapped</label>
+    <label class="tick"><input type="checkbox" id="optSentence"> Show the Sentence button, to build a sentence piece by piece (English)</label>
+    <label class="tick"><input type="checkbox" id="optWords"> Show the words as keys, to fix or take out</label>
+    <label class="tick"><input type="checkbox" id="optVoice"> Show 🔊 to hear each choice, if this tablet has a voice</label>
+    <label class="tick"><input type="checkbox" id="optAbc"> Show the ABC button (it always shows where letters are needed, such as passwords)</label>
+    <h3>Sentences</h3>
+    <label>Ready-made sentences, one on each line<textarea id="phrases" rows="4" maxlength="2000" placeholder="I want music&#10;I need a break"></textarea></label>
+    <label>Extra words for “I want” and “Can I have”, one on each line<textarea id="things" rows="4" maxlength="2000" placeholder="my headphones&#10;a hug"></textarea></label>
+    <p class="hint">These come first when Sentence is tapped.</p>
+    <h3>Favourites</h3>
+    <p class="hint">“Also says” is for their own words. Names and pictures stay on this tablet.</p>
+    <div id="list"></div>
+    <p id="note" role="status"></p>
+    <div class="pair"><button id="add">Add favourite</button></div>
+    <h3>Parent PIN</h3>
+    <div class="pair"><button id="newPin">Change PIN</button></div>
+  </section>
+</main>
+<script src="older.js"></script>
+<script type="module" src="setup.js"></script>
+</body>
+</html>

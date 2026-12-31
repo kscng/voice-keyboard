@@ -1,0 +1,6 @@
+<resources>
+    <!-- The heights of Android's standard keyboard (LatinIME). A negative share is of the width. -->
+    <dimen name="keys">205.6dp</dimen>
+    <fraction name="least">-61.8%</fraction>
+    <dimen name="strip">40dp</dimen>
+</resources>

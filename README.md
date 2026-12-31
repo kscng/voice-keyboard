@@ -29,6 +29,14 @@ Models (32 to 40 MB each) download from Hugging Face on first use and are then k
 
 [Few Words](https://kscng.github.io/voice-keyboard/few-words/) uses the same recognizer for people who find a keyboard too much: tap, say a few words, pick what you meant. Its code is in `few-words/`; tests: `node --test test/search.test.mjs`.
 
+
+### As an Android keyboard
+
+`android/` is the same thing as a keyboard, so it works inside other apps: tap a search box, tap Talk, tap a choice, and
+the words go into that box. It has no internet permission. The keyboard is as tall as Android's standard one. Its pages
+share `text.js` and `few-words/` with the web version; Java does the recording, the recognition (TinyASR through
+`native/speech.c`) and the typing. `android/build.sh` builds it and says what it needs.
+
 ## Confidence
 
 Each word key shows how sure the recognizer is. A dashed key is worth checking; a pink one is probably wrong. The number is the model's own estimate, not a promise. Measured on [FLEURS](https://huggingface.co/datasets/google/fleurs) test sentences without digits:

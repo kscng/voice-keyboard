@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../few-words/style.css"><link rel="stylesheet" href="android.css"></head>
+<body class="keyboard">
+<div id="top"><button id="home" aria-label="Back to pictures" disabled>←</button><p id="say" role="status"></p><div id="made" role="group" aria-label="Your sentence" hidden></div><button id="hear" aria-label="Hear it" hidden>🔊</button><button id="use" hidden>Use it</button><button id="sentence">Sentence</button></div>
+<div id="left"><div id="cards"></div><div id="words" role="group" aria-label="Words heard" hidden></div><div id="others" role="group" aria-label="It may have been" hidden></div></div>
+<button id="talk"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="talkText">Talk</span></button>
+<div id="keys">
+  <button id="back" aria-label="Take out the last word"><svg viewBox="0 0 24 24"><path d="M9 5h12v14H9l-6-7zM12 9l6 6M18 9l-6 6"/></svg></button>
+  <button id="go" aria-label="Go"><svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
+  <button id="letters">ABC</button>
+</div>
+<script src="older.js"></script>
+<script type="module" src="keyboard.js"></script>
+</body>
+</html>

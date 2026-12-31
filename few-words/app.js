@@ -1,5 +1,6 @@
 import { LANGS, tokenize, clean, choices, takeReading, removeRange } from '../text.js';
 import { audioContext, listen, rest, closeMic } from '../mic.js';
+import { START, el, spoken, editor } from './favourites.js';
 import { searches, picture, places, link, quietAfter } from './search.js';
 
 const $ = id => document.getElementById(id);
@@ -7,10 +8,8 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('fewwords.' + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('fewwords.' + k, JSON.stringify(v)); return true; } catch { return false; } },
 };
-const START = ['Trains', 'Dinosaurs', 'Cats', 'Space', 'Music', 'Football'].map(name => ({ name }));
 const opt = { lang: 'en', pause: 4, place: 'google', words: false, voice: true, ...store.get('options', {}) };
 let favourites = store.get('favourites', START), tokens = [], state = 'home', picked = null, rec = null;
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
 const engine = new Worker('../engine.js'), waiting = new Map();
 let calls = 0, inited;
@@ -49,8 +48,7 @@ async function finish() {
   for (const c of r.chunks) { pcm.set(c, at); at += c.length; }
   let heard = [];
   try {
-    const names = favourites.flatMap(f => [f.name, ...(f.says ?? '').split(',')]).map(s => s.trim()).filter(Boolean).join(', ');
-    if (r.n > 5000) heard = clean(tokenize((await ask('final', { lang: opt.lang, pcm, names })).result, opt.lang), opt.lang);
+    if (r.n > 5000) heard = clean(tokenize((await ask('final', { lang: opt.lang, pcm, names: spoken(favourites) })).result, opt.lang), opt.lang);
   } catch (e) { console.warn(e); }
   rec = null; tokens = heard;
   show(searches(tokens, opt.lang, favourites).length ? 'choose' : 'again');
@@ -103,26 +101,10 @@ function settings() {
   for (const k of ['pause', 'place', 'lang']) $(k).value = opt[k];
   $('optWords').checked = opt.words; $('optVoice').checked = opt.voice;
   $('note').textContent = '';
-  list(); if (!$('settings').open) $('settings').showModal();
-}
-function list() {
-  $('list').replaceChildren(...favourites.map((f, i) => {
-    const text = (key, label, hint) => el('label', {}, label, el('input', { value: f[key] ?? '', placeholder: hint, maxLength: 80, onchange: e => { const v = e.target.value.trim(); if (key === 'name' && !v) { e.target.value = f.name; return; } f[key] = v; keep(); } }));
-    const photo = el('input', { type: 'file', accept: 'image/*', onchange: async e => { try { f.photo = await shrink(e.target.files[0]); } catch { $('note').textContent = 'That picture could not be opened.'; return; } keep(); list(); } });
-    return el('fieldset', {}, el('legend', {}, f.name), text('name', 'Name'), text('says', 'Also says', 'choo choo, chuffa'), text('search', 'Searches for', f.name),
-      el('label', {}, 'Own picture', photo), el('div', { className: 'pair' },
-        f.photo ? el('button', { type: 'button', onclick: () => { delete f.photo; keep(); list(); } }, 'Remove picture') : '',
-        el('button', { type: 'button', onclick: () => { favourites.splice(i, 1); keep(); list(); } }, 'Remove favourite')));
-  }));
-  $('add').hidden = favourites.length >= 12;
+  editor($('list'), $('add'), favourites, keep, text => { $('note').textContent = text; });
+  if (!$('settings').open) $('settings').showModal();
 }
 function keep() { $('note').textContent = store.set('favourites', favourites) ? '' : 'This device’s storage is full. The last change will be lost when you close the page.'; show(); }
-async function shrink(file) {
-  const b = await createImageBitmap(file), k = Math.max(320 / b.width, 320 / b.height), c = el('canvas', { width: 320, height: 320 });
-  c.getContext('2d').drawImage(b, (320 - b.width * k) / 2, (320 - b.height * k) / 2, b.width * k, b.height * k);
-  return c.toDataURL('image/jpeg', 0.8);
-}
-$('add').onclick = () => { favourites.push({ name: 'New' }); keep(); list(); $('list').lastElementChild.querySelector('input').select(); };
 $('pause').onchange = () => { opt.pause = +$('pause').value; save(); };
 $('place').onchange = () => { opt.place = $('place').value; save(); };
 $('optWords').onchange = () => { opt.words = $('optWords').checked; save(); };
