@@ -31,3 +31,7 @@ svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width:
 #gate { max-width: 340px; margin: 24px auto; text-align: center; } #dots { font-size: 32px; letter-spacing: 12px; color: var(--deep); margin: 8px 0; } #pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } #pad button { min-height: 68px; font-size: 26px; font-weight: 700; }
 .setup .tick { display: flex; gap: 12px; align-items: center; }
 #cards > .hint { grid-column: 1 / -1; font-size: 18px; }
+* { -webkit-tap-highlight-color: transparent; }
+/* older browsers have no gap between items in a row */
+.keyboard #top, #made { gap: 0; } .keyboard #top > :not([hidden]) ~ *, #made > * + * { margin-left: 8px; }
+.setup .pair { gap: 0; margin: 0 -5px; } .setup .pair > * { margin: 5px; } .setup .tick { gap: 0; } .setup .tick input { margin-right: 12px; }

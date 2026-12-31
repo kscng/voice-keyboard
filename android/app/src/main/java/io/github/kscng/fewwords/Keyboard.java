@@ -161,6 +161,7 @@ public final class Keyboard extends InputMethodService {
         @JavascriptInterface public void ready() { main.post(Keyboard.this::field); }
         @JavascriptInterface public void talk(String lang, String names, float pause) { main.post(() -> Keyboard.this.talk(lang, names, pause)); }
         @JavascriptInterface public void done() { main.post(() -> { if (mic != null) mic.finish(); }); }
+        @JavascriptInterface public void cancel() { main.post(Keyboard.this::drop); }
         @JavascriptInterface public void put(String text, boolean press) { main.post(() -> Keyboard.this.put(text, press)); }
         @JavascriptInterface public void go() { main.post(() -> { InputConnection ic = getCurrentInputConnection(); if (ic != null && action() > EditorInfo.IME_ACTION_NONE) ic.performEditorAction(action()); else sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_ENTER); }); }
         /** Takes out the last word before the cursor. */

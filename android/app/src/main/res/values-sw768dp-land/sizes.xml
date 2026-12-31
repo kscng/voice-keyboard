@@ -1,5 +1,5 @@
 <resources>
-    <dimen name="keys">270.4dp</dimen>
+    <dimen name="keys">365.4dp</dimen>
     <fraction name="least">35%</fraction>
-    <dimen name="strip">40dp</dimen>
+    <dimen name="strip">44dp</dimen>
 </resources>

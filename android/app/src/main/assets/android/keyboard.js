@@ -25,7 +25,7 @@ function build() {
   $('say').hidden = !busy && state !== 'nomic' && parts.length > 0; $('made').hidden = !$('say').hidden;
   if (!busy && state !== 'nomic') $('say').textContent = state === 'again' ? 'Let’s try again, or tap a start' : 'Tap a start, or talk';
   $('made').replaceChildren(...parts.map((p, i) => el('button', { ariaLabel: `Take out ${p.text}`, onclick: () => { parts = parts.slice(0, i).concat(parts[i].kind === 'said' || i === parts.length - 1 ? parts.slice(i + 1) : []); show('home'); } }, i ? p.text : p.text[0].toUpperCase() + p.text.slice(1))));
-  $('home').disabled = busy;
+  $('home').disabled = false;
   $('use').hidden = busy || !parts.length;
   $('hear').hidden = $('use').hidden || !Native.canSay(opt.lang);
   $('hear').onclick = () => Native.say(text, opt.lang);
@@ -48,7 +48,7 @@ function show(to = state) {
   $('talk').className = state;
   $('talkText').textContent = state === 'listening' ? 'Done' : state === 'thinking' ? '' : 'Talk';
   $('talk').disabled = state === 'thinking' || state === 'letters';
-  $('home').disabled = !choosing && state !== 'again';
+  $('home').disabled = !choosing && !busy && state !== 'again';
   $('letters').className = state === 'letters' ? 'big' : '';
   $('letters').hidden = !opt.abc && state !== 'letters';
   $('cards').className = choosing ? 'choices' : 'favourites';
@@ -71,7 +71,7 @@ $('talk').onclick = () => {
   tokens = []; picked = null; show('listening');
   Native.talk(opt.lang, spoken(favourites), opt.pause);
 };
-$('home').onclick = () => { making = false; parts = []; tokens = []; picked = null; show('home'); };
+$('home').onclick = () => { if (state === 'listening' || state === 'thinking') Native.cancel(); making = false; parts = []; tokens = []; picked = null; show('home'); };
 $('back').onclick = () => Native.back();
 $('go').onclick = () => Native.go();
 $('letters').onclick = () => Native.letters();
