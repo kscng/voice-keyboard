@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Few Words</title>
+<meta name="theme-color" content="#e9f0ee">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="app">
+<section id="setup">
+  <h1>Set up Few Words</h1>
+  <p>For a grown-up, once. It downloads the voice model (about 32 MB) and asks for the microphone.</p>
+  <button id="go" class="big" disabled>Set up</button>
+  <progress id="bar" max="100" value="0" hidden></progress>
+  <p id="setupNote" role="status">Recordings stay on this device and are not kept.</p>
+</section>
+<main id="main" hidden>
+  <div id="top"><button id="home" aria-label="Back to pictures" disabled>←</button><p id="say" role="status"></p><button id="grown">Grown-ups</button></div>
+  <div id="cards"></div>
+  <div id="words" role="group" aria-label="Words heard" hidden></div>
+  <div id="others" role="group" aria-label="It may have been" hidden></div>
+  <button id="talk"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="talkText">Talk</span></button>
+</main>
+<dialog id="gate"><form id="gateForm"><h2>For grown-ups</h2><label><span id="sum"></span><input id="answer" inputmode="numeric" autocomplete="off" required></label><div class="pair"><button>Open</button><button type="button" id="gateClose">Back</button></div></form></dialog>
+<dialog id="settings">
+  <h2>Settings</h2>
+  <label>Wait this long after talking stops<select id="pause"><option value="2">2 seconds</option><option value="4">4 seconds</option><option value="7">7 seconds</option><option value="12">12 seconds</option></select></label>
+  <label>Open searches in<select id="place"></select></label>
+  <p class="hint">Tapping a picture sends those words to that site, whose own rules and filters apply.</p>
+  <label>Language spoken<select id="lang"></select></label>
+  <label class="tick"><input type="checkbox" id="optWords"> Show the words as keys, to fix or take out</label>
+  <label class="tick"><input type="checkbox" id="optVoice"> Show 🔊 to hear each choice, if this device has a voice</label>
+  <h3>Favourites</h3>
+  <p class="hint">“Also says” is for their own words. Names and pictures stay on this device.</p>
+  <div id="list"></div>
+  <p id="note" role="status"></p>
+  <div class="pair"><button id="add">Add favourite</button><button id="settingsClose">Finished</button></div>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

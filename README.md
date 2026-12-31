@@ -25,6 +25,10 @@ Models (32 to 40 MB each) download from Hugging Face on first use and are then k
 | `app.js` | The keyboard and the pretend chat |
 | `sw.js` | Offline use, and the headers that allow several cores |
 
+## Few Words
+
+[Few Words](https://kscng.github.io/voice-keyboard/few-words/) uses the same recognizer for people who find a keyboard too much: tap, say a few words, pick what you meant. Its code is in `few-words/`; tests: `node --test test/search.test.mjs`.
+
 ## Confidence
 
 Each word key shows how sure the recognizer is. A dashed key is worth checking; a pink one is probably wrong. The number is the model's own estimate, not a promise. Measured on [FLEURS](https://huggingface.co/datasets/google/fleurs) test sentences without digits:
